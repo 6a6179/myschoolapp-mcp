@@ -73,13 +73,16 @@ def _auto_refresh_enabled() -> bool:
 def _install_refresh_hook(client: MyschoolappClient) -> None:
     """Let the client re-login once on an expired session, if opted in.
 
-    MSA_AUTO_REFRESH=true plus SCHOOL_EMAIL/SCHOOL_PASS are required; the
-    hook runs the same Playwright flow as cookie_refresh, on the calling
+    MSA_AUTO_REFRESH=true plus MSA_BROWSER or SCHOOL_EMAIL/SCHOOL_PASS are
+    required; the hook runs the same flow as cookie_refresh, on the calling
     thread (tools are sync and the SDK already offloads them).
     """
     if not _auto_refresh_enabled():
         return
-    if not (os.environ.get("SCHOOL_EMAIL") and os.environ.get("SCHOOL_PASS")):
+    if not (
+        os.environ.get("MSA_BROWSER")
+        or (os.environ.get("SCHOOL_EMAIL") and os.environ.get("SCHOOL_PASS"))
+    ):
         return
 
     def hook() -> dict[str, str]:
@@ -177,22 +180,25 @@ def config() -> dict[str, Any]:
 
 @mcp.tool()
 async def cookie_refresh() -> dict[str, Any]:
-    """Re-run the Playwright login flow to refresh the session cookie.
+    """Refresh the session cookie.
 
-    Drives a fresh Microsoft OAuth login using SCHOOL_EMAIL / SCHOOL_PASS
-    from the environment, writes the new cookie to MSA_COOKIES_FILE (or the
-    default ~/.myschoolapp-mcp/cookie.txt), then replaces the cached HTTP
-    client using that file even when MSA_COOKIE is set. A failed refresh
-    keeps the existing client; environment defaults remain unchanged.
+    With MSA_BROWSER set, copies the session from that signed-in browser and
+    never handles a password. If the browser is signed out, the error says so
+    and a person has to sign in there; MFA is fine.
+
+    Otherwise drives a fresh Microsoft OAuth login using SCHOOL_EMAIL /
+    SCHOOL_PASS from the environment. That flow requires playwright's own
+    chromium and does not work on 2FA / MFA accounts. On a server with a new
+    IP, Microsoft may demand additional verification and it will fail; in that
+    case, refresh on a trusted machine and copy the cookie file over.
+
+    Either way it writes the new cookie to MSA_COOKIES_FILE (or the default
+    ~/.myschoolapp-mcp/cookie.txt), then replaces the cached HTTP client using
+    that file even when MSA_COOKIE is set. A failed refresh keeps the existing
+    client; environment defaults remain unchanged.
 
     Use this when other tools start returning HTML or 401/403 — i.e. when
-    the cookie has expired.
-
-    Takes roughly 10-30 seconds. Requires playwright + chromium installed
-    on the host. Does not work on 2FA / MFA accounts. On a server with a
-    new IP, Microsoft may demand additional verification and the flow will
-    fail; in that case, refresh on a trusted machine and copy the cookie
-    file over.
+    the cookie has expired. Takes roughly 10-30 seconds.
     """
     global _client
     from .auth import refresh_cookie

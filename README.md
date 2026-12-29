@@ -145,6 +145,21 @@ If 2FA is on, log in to the site in a normal browser, export your
 cookies with any standard cookie-export extension, and point
 `MSA_COOKIES_FILE` at the result.
 
+#### Reuse a signed-in browser (no stored password)
+
+Set `MSA_BROWSER` to a Chromium that a person signed in to the school with:
+either its user-data-dir (start it with `--remote-debugging-port=0`) or a CDP
+URL like `http://127.0.0.1:9222`. A refresh then opens a tab there, lets the
+identity provider sign in silently, copies the school's cookies and closes the
+tab. `SCHOOL_PASS` is not needed and 2FA is fine. Choose "Stay signed in" when
+you sign in, or the next refresh after a browser restart will need you again.
+Set `SCHOOL_EMAIL` too, for the page that asks for it.
+
+When the browser is signed out, the refresh fails with a message saying so and
+keeps the old cookie. `MSA_BROWSER_START` is an optional command that starts
+the browser when it is not running. Anyone who can reach that debugging port
+controls the browser, so keep it on loopback.
+
 #### Automatic re-login on an expired session (opt-in)
 
 Sessions on some deployments die within hours. Every response that
@@ -156,8 +171,8 @@ means "session dead" — a JSON 403 with
 MSA_AUTO_REFRESH=true
 ```
 
-(with `SCHOOL_EMAIL` / `SCHOOL_PASS` present) and the server will run the
-Playwright login **once**, swap in the new cookies, and retry the same
+(with `MSA_BROWSER`, or `SCHOOL_EMAIL` / `SCHOOL_PASS`, present) and the server
+will run that login **once**, swap in the new cookies, and retry the same
 request transparently; the result then includes `auto_refreshed: true`.
 A cooldown of 60 s between attempts stops a broken login flow from
 looping. Failures are reported in `auto_refresh_error` rather than
