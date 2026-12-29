@@ -1,57 +1,78 @@
 # myschoolapp-mcp
 
 An MCP (Model Context Protocol) server for Blackbaud K-12 schools at
-`*.myschoolapp.com`. Access assignments, grades, schedules, calendar events,
-report listings, and directories through **32 MCP tools**. The server uses
-your session cookie to call the website's private JSON APIs, subject to
-your account's permissions and the endpoints implemented here.
+`*.myschoolapp.com`. It lets an AI assistant answer questions like "what's due
+this week", "what do I need on the midterm for an A-", or "open the study guide
+my teacher posted", using your own signed-in session and nothing your account
+can't already see.
 
 Works with [Hermes Agent](https://hermes-agent.nousresearch.com/docs/),
 [Codex](https://github.com/openai/codex),
 [OpenClaw](https://docs.openclaw.ai/),
-[Claude Code](https://claude.com/claude-code), and any other MCP-aware
-client that supports stdio servers.
-
-The typed school-data tools are read-only. Cookie refresh writes a local
-session file; the generic `api_request` tool also supports write methods.
+[Claude Code](https://claude.com/claude-code), and any other MCP client that
+supports stdio servers.
 
 > **Unofficial.** Not affiliated with Blackbaud. Endpoints were
-> reverse-engineered from network traffic on one school's deployment;
-> some IDs (category IDs, duration IDs, directory IDs) are
-> school-specific. If you hit a missing or different endpoint, use the
-> `api_request` escape hatch.
+> reverse-engineered from network traffic on one school's deployment, as a
+> student. Other schools may differ; if a tool doesn't fit yours, the
+> `api_request` escape hatch reaches any endpoint.
 
-## Features
+## Tools
 
-All 32 tools, grouped by purpose:
+**Assignments**
 
-- **Core** — `whoami`, `config`, `cookie_refresh`
-- **Assignments** — `assignments` (bucketed, compact by default),
-  `assignments_in_range`, `missing_assignments`, `assignment_detail`
-  (single assignment with downloads / submitted files / rubric),
-  `assignment_options`, `assignment_status_labels`
-- **Schedule** — `schedule` (compact per-block view by default),
-  `daily_announcement`
-- **Academics** — `student_terms`, `classes`, `gradebook` (both return
-  compact per-class views and auto-resolve the current academic term if
-  you don't pass a `duration_id`; gradebook returns both the current
-  marking-period and year-to-date grades when available),
-  `report_card_templates`, `transcript_templates`, `attendance`,
-  `conduct`, `grade_levels`, `school_years` (exact enrolled/available year labels)
-- **Groups** — `group_membership` (advisory / athletic / dorm /
-  activity / community)
-- **Calendar** — `calendar_list`, `calendar_actions`, `calendar_events`
-  (read school, group, and athletic events without saving preferences)
-- **Inbox / news** — `official_notes`, `official_note_types`,
-  `activity_feed`
-- **Directory** — `directory_list` (available directory IDs and names),
-  `directory_search` (compact rows, capped at a `limit`
-  so an empty query can't dump the whole school into your context),
-  `directory_info`, `directory_facets`
-- **Escape hatch** — `api_request` for anything else. Requests are
-  pinned to your school's own HTTPS host, including every redirect.
-  Off-site, subdomain, and HTTP destinations are rejected before sending
-  a request; loaded session cookies are marked Secure.
+| Tool | What it does |
+|---|---|
+| `assignments` | What's due, missing and recently due, grouped by date, with points and descriptions |
+| `missing_assignments` | Everything flagged missing or overdue |
+| `assignments_in_range` | Search by text, or list any date range |
+| `assignment_detail` | One item in full: description, attachments, submission, score, comment, rubric |
+
+**Grades**
+
+| Tool | What it does |
+|---|---|
+| `gradebook` | Current grade in every class |
+| `grade_breakdown` | What a grade is made of, checked against the posted one |
+| `grade_projection` | "What do I need on the final?" and "what if I get an 85?" |
+| `recent_grades` | Scores and teacher comments on graded work |
+| `report_card` | List report cards, or save one as a PDF; the only source for past years |
+
+**Classes and files**
+
+| Tool | What it does |
+|---|---|
+| `classes` | Classes with teacher, email, room and section id |
+| `class_page` | What a teacher posted: notes, syllabus, files, links, topics |
+| `topic` | The contents of a topic (a unit's folder of material), searchable |
+| `class_roster` | Teachers and classmates with email |
+| `download_file` | Save an attachment, syllabus or handout to this computer |
+
+**Schedule and school life**
+
+| Tool | What it does |
+|---|---|
+| `schedule` | A day, or up to 31 days, with special-day notes and announcements |
+| `attendance` | Totals per category, and each absence and tardy with its reason |
+| `conduct` | Infractions and points |
+| `group_membership` | Advisory, teams, dorm, activities, communities |
+| `calendar_events` | School, group and athletic events, with game results |
+| `calendar_list` | The calendars and ids `calendar_events` can filter by |
+| `activity_feed` | News, new assignments and events, newest first |
+| `official_notes` | Notes teachers and staff sent about you |
+| `directory_search` | Find a teacher, staff member or student |
+| `directory_list` | The directories your account can search |
+
+**Account**
+
+| Tool | What it does |
+|---|---|
+| `whoami` | Who the session belongs to, and whether it still works |
+| `school_years` | Your school years, with grade level, advisor and dorm |
+| `student_terms` | Terms and their ids, for looking at a term other than the current one |
+| `config` | The resolved settings |
+| `cookie_refresh` | Sign in again |
+| `api_request` | Call any other endpoint on the school's site; read-only unless you allow writes |
 
 ## Install
 
@@ -85,113 +106,55 @@ cp .env.example .env
 chmod 600 .env  # Linux/macOS
 ```
 
-Edit `.env` locally. Do not paste passwords or session cookies into chat
-or commit them to Git. Set `MSA_TIMEZONE` to your **school's** timezone,
-not necessarily the timezone of your computer or server.
+Edit `.env` locally. Do not paste passwords or session cookies into chat or
+commit them to Git. You need:
 
-You need at least:
-
-- `MSA_SUBDOMAIN` — the bit before `.myschoolapp.com`
-- `MSA_STUDENT_ID` — your numeric persona user id. Find it in DevTools >
-  Network on any `/api/user/profiletabs?showuserid=<this-number>`
-  request after logging in to the site.
-- A session cookie — see below.
+- `MSA_SUBDOMAIN`: the bit before `.myschoolapp.com`.
+- `MSA_STUDENT_ID`: your numeric user id. Log in to the site and find it in
+  DevTools > Network on any `/api/user/profiletabs?showuserid=<this-number>`
+  request.
+- A way to sign in; see below.
 
 Optional:
 
-- `MSA_PERSONA_ID` — 2 = student (default), 3 = parent.
-- `MSA_SCHOOL_YEAR` — auto-derived from the school-local date if unset
-  (e.g. `2025 - 2026`).
-- `MSA_TIMEZONE` — IANA timezone used for today's date, default date
-  ranges, assignment due-date buckets, and school-year inference. Defaults
-  to `UTC`; set, for example, `America/New_York` for a school in that
-  timezone. `config()` includes the resolved `timezone`. Invalid or
-  unavailable timezone names raise a `ValueError` identifying
-  `MSA_TIMEZONE`; use a name available in the host's IANA timezone data.
-  Explicit date arguments remain unchanged. `schedule()` and
-  `daily_announcement()` send the school-local date when no date is given.
+- `MSA_TIMEZONE`: your **school's** IANA timezone, such as `America/New_York`.
+  It decides what "today" is. Default `UTC`.
+- `MSA_SCHOOL_YEAR`: such as `2026 - 2027`. Default: from today's date.
+- `MSA_PERSONA_ID`: 2 = student (default), 3 = parent.
+- `MSA_DOWNLOAD_DIR`: where files are saved. Default
+  `~/.myschoolapp-mcp/downloads`.
 
-### Cookie
+### Signing in
 
-Three options, checked in this order:
+**Reuse a signed-in browser (best: no stored password, 2FA works).** Set
+`MSA_BROWSER` to a Chromium that you signed in to the school with: either its
+user-data-dir (start it with `--remote-debugging-port=0`) or a CDP URL like
+`http://127.0.0.1:9222`. A refresh opens a tab there, lets the identity provider
+sign in silently, copies the school's cookies and closes the tab. Choose "Stay
+signed in" when you sign in, or the next refresh after a browser restart will
+need you again. Set `SCHOOL_EMAIL` too, for the page that asks for it.
+`MSA_BROWSER_START` is an optional command that starts the browser when it is
+not running. Anyone who can reach that debugging port controls the browser, so
+keep it on loopback.
 
-1. `MSA_COOKIE` — raw header string like
-   `t=...; ASP.NET_SessionId=...; G_BB_=...`
-2. `MSA_COOKIES_FILE` — path to a cookie file (JSON, Netscape
-   `cookies.txt`, or raw header)
-3. `~/.myschoolapp-mcp/cookie.txt` — the default location written by
-   the built-in refresh script
+**Stored password.** Set `SCHOOL_EMAIL` and `SCHOOL_PASS`. Playwright then
+signs in through Microsoft. This does not work with 2FA.
 
-The easiest path is option 3: fill in `SCHOOL_EMAIL` / `SCHOOL_PASS` in
-your `.env` and run:
+Either way, `myschoolapp-mcp-refresh` (or the `cookie_refresh` tool) writes
+`~/.myschoolapp-mcp/cookie.txt`.
 
-```bash
-myschoolapp-mcp-refresh
-```
+**Your own cookie.** Set `MSA_COOKIE` to a raw header string, or
+`MSA_COOKIES_FILE` to a file (JSON, Netscape `cookies.txt` or raw header).
+These win over `cookie.txt` when the server starts, so remove a stale one.
 
-This drives Microsoft OAuth login via Playwright and saves the
-resulting cookies. **2FA / MFA accounts are not supported by this
-flow.** When the cookie expires (typically every few weeks), just run
-it again — or call the `cookie_refresh` tool from your MCP client, which
-does the same thing and then replaces the cached HTTP client so subsequent
-calls pick up the fresh cookie. The tool uses the newly written file even
-when `MSA_COOKIE` was set; a failed refresh retains the prior cached session
-and cookie configuration. A later server restart uses the precedence
-listed above again, so remove or update a stale `MSA_COOKIE` in your launch
-configuration. The export includes only cookies applicable to the school's
-HTTPS origin, using Playwright's domain-aware selection.
+**Signing in again by itself.** Sessions can end within hours. With
+`MSA_AUTO_REFRESH=true` and one of the first two methods, the server signs in
+once when a request finds the session dead, then repeats the request. It is off
+by default, because it means a tool call can start a login. It waits 60 s
+between attempts.
 
-If 2FA is on, log in to the site in a normal browser, export your
-cookies with any standard cookie-export extension, and point
-`MSA_COOKIES_FILE` at the result.
-
-#### Reuse a signed-in browser (no stored password)
-
-Set `MSA_BROWSER` to a Chromium that a person signed in to the school with:
-either its user-data-dir (start it with `--remote-debugging-port=0`) or a CDP
-URL like `http://127.0.0.1:9222`. A refresh then opens a tab there, lets the
-identity provider sign in silently, copies the school's cookies and closes the
-tab. `SCHOOL_PASS` is not needed and 2FA is fine. Choose "Stay signed in" when
-you sign in, or the next refresh after a browser restart will need you again.
-Set `SCHOOL_EMAIL` too, for the page that asks for it.
-
-When the browser is signed out, the refresh fails with a message saying so and
-keeps the old cookie. `MSA_BROWSER_START` is an optional command that starts
-the browser when it is not running. Anyone who can reach that debugging port
-controls the browser, so keep it on loopback.
-
-#### Automatic re-login on an expired session (opt-in)
-
-Sessions on some deployments die within hours. Every response that
-means "session dead" — a JSON 403 with
-`ErrorType: INVALID_AUTHORIZATION` or an HTML login page — now carries
-`auth_expired: true` plus a `hint`. Set
-
-```bash
-MSA_AUTO_REFRESH=true
-```
-
-(with `MSA_BROWSER`, or `SCHOOL_EMAIL` / `SCHOOL_PASS`, present) and the server
-will run that login **once**, swap in the new cookies, and retry the same
-request transparently; the result then includes `auto_refreshed: true`.
-A cooldown of 60 s between attempts stops a broken login flow from
-looping. Failures are reported in `auto_refresh_error` rather than
-raised. `config()` shows `auto_refresh` so you can tell which mode is
-active. Off by default because it means a tool call can start a
-password login without anyone asking.
-
-#### `api_request` write gate
-
-Every typed tool is read-only. `api_request` accepts only
-`GET`/`HEAD`/`OPTIONS` unless the server is started with
-`MSA_ALLOW_WRITES=true`; other methods raise before any request is
-sent. `config()` reports `api_request_writes`.
-
-**Security note:** the cookie file is a full session credential and
-`.env` contains a login password if you configured automatic refresh.
-The refresh script writes
-`cookie.txt` with `0600` permissions (and the containing directory
-`0700`); if you create either file by hand, `chmod 600` it yourself.
+`cookie.txt` is a full session credential, and `.env` may hold your password.
+The refresh writes `cookie.txt` with `0600` permissions; keep both private.
 
 ## Register with an MCP client
 
@@ -318,131 +281,60 @@ an unrelated working directory, set `MSA_ENV_FILE` explicitly as above
 or copy your `.env` to `~/.myschoolapp-mcp/.env`. On Windows, point the
 client to `.venv/Scripts/myschoolapp-mcp.exe` and use your absolute paths.
 
-## Example requests
+## Good to know
 
-Ask your MCP client naturally:
+- **Grades.** `grade_breakdown` rebuilds each grade from its parts (weighted
+  categories or total points, per-item multipliers, dropped scores, extra
+  credit) and says whether that matches the posted grade. `grade_projection`
+  refuses to answer when it doesn't, rather than guess.
+- **Past years.** Schools close the gradebook when a year ends, so past grades
+  come from `report_card`. For lists, pass a `school_year` label from
+  `school_years`, plus a `duration_id` from `student_terms`.
+- **Unpublished scores.** The site's API can include scores and comments a
+  teacher has not published. These tools leave them out.
+- **Errors.** `auth_expired` means the session is dead: run `cookie_refresh`.
+  `access_denied` means it is fine but the school doesn't allow this, so
+  retrying won't help. When one part of an answer fails, the rest is still
+  returned, with a `note`. A `status` of 207 or 502 marked
+  `status_source: synthetic` sums up several requests.
+- **Raw data.** The assignment, class, schedule, calendar and gradebook tools take
+  `full=True` for the site's own response.
+- **Security.** Requests, including every redirect, are pinned to your school's
+  HTTPS host. Downloads may follow a redirect to a file host, without the
+  cookie. `api_request` accepts only GET, HEAD and OPTIONS unless the server is
+  started with `MSA_ALLOW_WRITES=true`. The other tools change nothing on the
+  site; saving a report card asks it to render a PDF, as clicking it would.
+- **School-specific ids.** `official_notes` uses category 22, which may differ
+  at your school.
+- **Login breaks.** The Microsoft sign-in page changes now and then. Set
+  `HEADLESS=False` and watch what happens.
 
-- "Show assignments due today and tomorrow, including their status."
-- "Show my current grades; distinguish unavailable grades from zeroes."
-- "What school events are on the calendar this week?"
-- "List the directories I can search."
-- "Which school years are available, and what reports can I list for one?"
+## Changes in 0.4
 
-Equivalent tool-call examples (not shell commands):
+Fixed:
 
-```text
-assignments(buckets="DueToday,DueTomorrow")
-gradebook()
-calendar_events(date_start="2026-09-07", date_end="2026-09-14")
-directory_list()
-school_years()
-```
+- `assignments` left out work that was assigned before its three-week window,
+  so long-running projects and exams could be missing from "what's due".
+- `grade_breakdown` was wrong for total-points classes and for assignments with
+  a multiplier.
+- A page the school doesn't let you see was reported as an expired session, and
+  set off a login.
+- `assignment_detail` never returned the score, and rubric results had no names.
+- `activity_feed` returned its first page again instead of the next one.
 
-Use returned directory IDs with `directory_search`, and exact returned
-year labels with the historical-year arguments described below.
+Removed, and what to use instead:
 
-## School years and directories
+| Removed | Use |
+|---|---|
+| `daily_announcement` | `schedule` |
+| `report_card_templates`, `transcript_templates` | `report_card` |
+| `grade_levels` | `school_years` |
+| `assignment_status_labels` | `status` is now a word |
+| `official_note_types`, `assignment_options`, `calendar_actions`, `directory_info`, `directory_facets` | `api_request` |
 
-`school_years()` returns de-duplicated, exact `SchoolYearLabel` strings
-from `grade_levels()`, with the source response metadata. These are the
-student's enrolled/available year labels and can include historical,
-current, and future years; strings are not parsed or normalized.
-
-Pass `school_year="2025 - 2026"` to `student_terms`, `classes`, `gradebook`,
-`attendance`, `conduct`, `group_membership`, `transcript_templates`, or
-`report_card_templates` to query that year without changing configuration.
-Omitting it keeps the configured/inferred default. `classes`, `gradebook`,
-and `group_membership` resolve durations within the requested year. If
-that year has no current term, use `student_terms(school_year=...)` and
-pass an explicit `duration_id`; the tools do not guess a historical term.
-Community membership keeps its school-wide duration of `0` without a term lookup.
-
-`directory_list()` reads `/api/webapp/context` and returns only its
-`Directories` entries plus response metadata. Entries retain
-`DirectoryID`, `SortOrder`, and `DirectoryName`; use those IDs with
-`directory_search`, `directory_info`, and `directory_facets`. It does not
-fetch directory members or return the rest of the session context.
-
-## Calendar events
-
-`calendar_events(date_start="2026-09-07", date_end="2026-09-14")` reads
-school, group, and athletic events using the currently selected supported
-calendar filters. Dates must be exact `YYYY-MM-DD`; they are sent unchanged,
-without assuming an inclusive/exclusive end-date adjustment.
-
-For an explicit request-only selection, pass child `CalendarId` values from
-`calendar_list()` as `calendar_ids`. `None` uses selected filters; `[]`
-returns no events. `include_practice=True` includes practice events.
-This calls the UI's events read POST and never persists filter preferences.
-It excludes assignment, class-schedule, and admissions-calendar routes.
-
-Compact output preserves local timestamp strings and event links and merges
-duplicate event groups. `count` is the compact count; `raw_count` is the
-original row count. `full=True` preserves the raw event rows instead.
-Upstream failures retain their status/error information.
-
-## Report cards
-
-`report_card_templates(school_year="2025 - 2026")` selects a school-year
-label explicitly. Omit `school_year` (or pass `None`) to keep the existing
-default: `MSA_SCHOOL_YEAR`, or the school year derived from today's date.
-The same label is used for both requests below.
-
-The tool first calls `/api/Grading/StudentReportCardTemplateList`. Only
-an error-free 2xx response with body exactly `[]` falls back to the
-website's legacy `/api/datadirect/ParentStudentUserPerformance/` endpoint.
-A successful legacy list is filtered to `performance_type == "Report"`;
-the `status`, `url`, and other wrapper fields are retained, with
-`source: "legacy"` added. Legacy entries retain their original fields
-and IDs; those IDs are not modern report-card template IDs.
-
-Nonempty modern results remain unchanged. Errors and non-list responses
-from either endpoint are returned unchanged; modern errors never trigger
-a fallback. This lists report metadata, not report document contents.
-
-## Caveats
-
-- `assignment_detail` retains failed detail responses under `detail`.
-  Rubric failures retain their response wrappers under `rubric.raw` or
-  `rubric.results_error`, alongside any successful assignment/rubric
-  components. Nonpositive rubric IDs skip rubric requests.
-- `gradebook` reports per-section `error` and `hydrate_error` wrappers
-  when hydration fails or the requested student cannot be found. It
-  retains other classes and marks `hydration_verified` only after finding
-  the requested student. Aggregate status is `207` for partial results
-  and `502` when all returned sections fail, with `error` and `partial`
-  fields. Fallback class-list grades remain unverified. Hydrated current
-  zero grades remain `0.00%`; a class-list zero with no display remains
-  the existing no-grade placeholder. `SectionGradeYear=0` is used by
-  this endpoint for unpublished year-to-date grades and remains null.
-  Historical class lists can omit marking-period IDs; those rows cannot be
-  hydrated and `graded=False` means no usable gradebook identifiers were
-  returned, not proof that the historical class was ungraded. Use report
-  cards for published historical results when this endpoint supplies no grades.
-- Some tools use school-specific IDs (`categoryId` for official
-  notes, `directoryId` for directories). The defaults in this repo
-  match Tabor Academy; yours may differ. Use `directory_list()` for
-  directory IDs and DevTools for other IDs.
-- `calendar_list` returns the user's calendar *definitions* (names,
-  colors, filters) — not events, despite taking a date range. That's
-  what the underlying endpoint actually does. Use `calendar_events` for
-  school/group/athletic events; `schedule` / `assignments` remain separate.
-- The `assignments` and `classes` tools strip heavy fields (HTML course
-  descriptions, photo metadata, the full historical assignment bucket)
-  by default to stay within token budgets. Pass `full=True` for the raw
-  response.
-- The Microsoft OAuth selectors in `auth.py` can break if Microsoft
-  changes the login UI. If it stops working, set `HEADLESS=False` in
-  `.env` and watch what happens.
-- Typed school-data tools are read-only. `calendar_events` uses the site's
-  read POST without creating events or saving preferences. `cookie_refresh`
-  signs in and writes a local cookie file. The `api_request` escape hatch
-  is limited to read methods unless `MSA_ALLOW_WRITES=true`.
-- `assignments` fetches `days_ahead` days forward (default 60), so
-  `DueAfterNextWeek` only covers that horizon; the response's `window`
-  field shows the exact range. `gradebook` reports a synthetic `status`
-  (207 partial / 502 all failed, marked `status_source: synthetic`) that
-  is not an HTTP status from the school.
+Results are smaller and dates now look like `Tue 2027-01-05 1:10 PM`. Fields
+that are empty or false are left out. In `grade_breakdown`, `weight_raw` and
+`weight_pct` became `weight` and `counts_now_pct`.
 
 ## Development
 
@@ -450,39 +342,14 @@ With the virtual environment activated:
 
 ```bash
 python -m pip install -e '.[dev]'
-python -m ruff check src tests
+python -m ruff check src tests scripts
 python -m pytest -q
 ```
 
-The tests use synthetic fixtures, mocked server responses, HTTPX
-`MockTransport`, and a fake Playwright context. Server/auth imports patch
-environment-file loading before import; no live session is needed.
-`scripts/probe_api.py` opens a headed browser and streams every `/api/`
-request the SPA makes to `scripts/capture.jsonl`; that's how these
-endpoints were mapped in the first place.
-
-### Verification snapshot
-
-The upgrade in [`d84904b`](https://github.com/6a6179/myschoolapp-mcp/commit/d84904bb637440fdc828fed3c0b3fba90e373925)
-was verified against a Tabor Academy student account:
-
-- **449 offline tests passed**, plus Ruff and independent code review.
-- **All 32 tools were invoked through real MCP stdio across 52 calls**,
-  with no detected failures in that run. The executable was launched
-  from outside the repository using explicit configuration.
-- Calendar reads left saved calendar preferences unchanged. Login refresh
-  was tested with an isolated cookie file and a stale environment-cookie
-  override, followed by a successful authenticated read.
-- After reloading Hermes, direct chat-tool calls verified authentication,
-  configuration, all three new tools (`calendar_events`, `directory_list`,
-  `school_years`), assignments, and gradebook.
-
-This is coverage of the tested account and API paths, not a guarantee of
-every school's deployment. In particular, the tested historical term
-returned classes without usable gradebook marking-period IDs; numerical
-historical grades could not be hydrated through that route. Historical
-report-card **listing** worked. Empty endpoint results do not establish
-that records are absent, and report listing does not download PDFs.
+The tests use made-up data and never touch your session or settings.
+`scripts/probe_api.py` opens a browser and writes every `/api/` request the site
+makes to `scripts/capture.jsonl`, which is how these endpoints were found. That
+file holds your personal data; it is ignored by Git.
 
 ## Credits
 

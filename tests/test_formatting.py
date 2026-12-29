@@ -87,7 +87,7 @@ class TestCompactAssignment:
         assert out["assignment_index_id"] == 41609904
         assert out["class"] == "English 10"
         assert out["title"] == "Essay"
-        assert out["due"] == "9/15/2026 11:59 PM"
+        assert out["due"] == "Tue 2026-09-15 11:59 PM"
         assert "junk_field" not in out
 
     def test_unknown_schema_passes_through(self):

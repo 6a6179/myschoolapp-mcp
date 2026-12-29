@@ -18,3 +18,7 @@ class UserError(ToolError, ValueError):
 
 class SessionError(ToolError, RuntimeError):
     """Upstream/session failure the tool could not recover from."""
+
+
+class RequestBoundaryError(UserError):
+    """A redirect was blocked before the session cookie left the school host."""

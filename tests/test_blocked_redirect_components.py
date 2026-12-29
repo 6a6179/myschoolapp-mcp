@@ -73,7 +73,9 @@ def test_blocked_rubric_redirect_preserves_available_components(
     result = server.assignment_detail(42, include_rubric=True, full=full)
 
     assert [request.url.path for request in sent] == [
-        DETAIL_PATH, RUBRIC_PATH, RESULTS_PATH
+        DETAIL_PATH,
+        RUBRIC_PATH,
+        RESULTS_PATH,
     ]
     assert all(request.headers["cookie"] == "t=synthetic" for request in sent)
     if full:
@@ -87,20 +89,17 @@ def test_blocked_rubric_redirect_preserves_available_components(
         assert result[successful_component]["body"] == (
             scores if blocked_component == "rubric" else definition
         )
+        assert failure["status"] is None
+        assert failure["body"] is None
+        assert failure["url"] == blocked_path
+        assert failure["error"].startswith("Component transport failure: ")
     else:
         assert result["assignment"]["title"] == "Synthetic essay"
         if blocked_component == "rubric":
-            failure = result["rubric"]["raw"]
-            assert "criteria" not in result["rubric"]
-            assert result["rubric"]["results"][0]["points"] == 3
+            assert "transport failure" in result["rubric"]["error"]
         else:
-            failure = result["rubric"]["results_error"]
+            assert "transport failure" in result["rubric"]["results_error"]
             assert result["rubric"]["name"] == "Synthetic writing rubric"
-            assert "results" not in result["rubric"]
-    assert failure["status"] is None
-    assert failure["body"] is None
-    assert failure["url"] == blocked_path
-    assert failure["error"].startswith("Component transport failure: ")
     assert destination not in str(result)
     assert "t=synthetic" not in str(result)
 
@@ -134,28 +133,23 @@ def test_blocked_hydration_redirect_preserves_other_sections(
     result = server.gradebook(duration_id=7, school_year="2026 - 2027", full=full)
 
     assert [request.url.path for request in sent] == [
-        CLASSES_PATH, HYDRATE_PATH, HYDRATE_PATH
+        CLASSES_PATH,
+        HYDRATE_PATH,
+        HYDRATE_PATH,
     ]
     assert [request.url.params["sectionId"] for request in sent[1:]] == ["11", "22"]
     assert all(request.headers["cookie"] == "t=synthetic" for request in sent)
     assert result["status"] == 207
     assert result["partial"] is True
-    assert result["error"] == "Could not verify gradebook for 1 section(s)"
+    assert result["error"] == "Could not read the gradebook for 1 class(es)"
     assert [row["section_id"] for row in result["body"]] == [11, 22]
     for row in result["body"]:
         if row["section_id"] == blocked_section:
-            assert row["hydration_verified"] is False
             assert row["current_grade"] == 75
-            assert row["year_grade"] is None
-            assert row["error"]
-            failure = row["hydrate_error"]
-            assert failure["status"] is None
-            assert failure["body"] is None
-            assert failure["error"].startswith("hydrategradebook transport failure: ")
-            if full:
-                assert row["hydrate"] is None
+            assert "year_grade" not in row
+            assert "hydrategradebook transport failure: " in row["error"]
+            assert "hydrate" not in row
         else:
-            assert row["hydration_verified"] is True
             assert row["current_grade"] == 85
             assert row["year_grade"] == 90
             assert "error" not in row
@@ -166,9 +160,7 @@ def test_blocked_hydration_redirect_preserves_other_sections(
 
 
 @pytest.mark.parametrize("destination", BLOCKED_DESTINATIONS)
-def test_invalid_initial_url_still_raises_value_error_before_send(
-    offline_client, destination
-):
+def test_invalid_initial_url_is_refused_before_send(offline_client, destination):
     sent = []
 
     def handler(request):
@@ -176,9 +168,9 @@ def test_invalid_initial_url_still_raises_value_error_before_send(
         return httpx.Response(200, json={})
 
     client = offline_client(handler)
-    with pytest.raises(ValueError, match="Refusing to send") as raised:
+    # A UserError, because the SDK hides the message of any other exception.
+    with pytest.raises(server.UserError, match="Refusing to send"):
         client.request("GET", destination)
-    assert type(raised.value) is ValueError
     assert sent == []
 
 

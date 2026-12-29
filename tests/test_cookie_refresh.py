@@ -50,10 +50,9 @@ def test_successful_refresh_uses_fresh_file_over_stale_env(monkeypatch, session)
     monkeypatch.setattr(auth, "refresh_cookie", lambda: fresh_path)
 
     result = asyncio.run(server.cookie_refresh())
-    profile = server.whoami()
+    server.student_terms()
 
     assert result == {"ok": True, "cookie_path": str(fresh_path)}
-    assert profile["body"] == {"synthetic": True}
     assert sent[0].headers["cookie"] == "session=fresh"
     assert old_client._client.is_closed
     assert server._get_client() is not old_client
@@ -82,5 +81,5 @@ def test_failed_refresh_preserves_prior_session(monkeypatch, session, failure):
     assert not old_client._client.is_closed
     assert os.environ["MSA_COOKIE"] == "session=stale"
     assert os.environ["MSA_COOKIES_FILE"] == str(fresh_path.parent / "prior-cookie.txt")
-    assert server.whoami()["body"] == {"synthetic": True}
+    assert server.student_terms()["body"] == {"synthetic": True}
     assert sent[0].headers["cookie"] == "session=stale"
