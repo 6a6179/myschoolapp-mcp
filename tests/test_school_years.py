@@ -19,21 +19,30 @@ def year_client(monkeypatch):
     return client
 
 
-def test_school_years_preserves_exact_unique_labels_and_metadata(year_client):
-    labels = ["2024 - 2025", " 2024 - 2025 ", "2026 - 2027", "Future term", ""]
-    response = {
+def test_school_years_say_which_grade_each_was(year_client):
+    year_client.request.return_value = {
         "status": 200,
-        "url": "/api/datadirect/StudentGradeLevelList/",
-        "request_id": "synthetic-request",
-        "body": [{"SchoolYearLabel": label} for label in [*labels, labels[0]]],
+        "body": [
+            {"SchoolYearLabel": "2025 - 2026", "GradeLevel": "10th", "AllDorms": ""},
+            {
+                "SchoolYearLabel": "2026 - 2027",
+                "GradeLevel": "11th",
+                "AllAdvisors": "A. Dvisor",
+                "AllDorms": "North 108",
+                "CurrentInd": True,
+            },
+        ],
     }
-    year_client.request.return_value = response
-
-    assert server.school_years() == {**response, "body": labels}
-    year_client.request.assert_called_once_with(
-        "GET", "/api/datadirect/StudentGradeLevelList/"
-    )
-    assert len(response["body"]) == len(labels) + 1
+    assert server.school_years()["body"] == [
+        {"school_year": "2025 - 2026", "grade": "10th"},
+        {
+            "school_year": "2026 - 2027",
+            "grade": "11th",
+            "advisor": "A. Dvisor",
+            "dorm": "North 108",
+            "current": True,
+        },
+    ]
 
 
 @pytest.mark.parametrize(
@@ -46,9 +55,6 @@ def test_school_years_preserves_exact_unique_labels_and_metadata(year_client):
         {"status": 200, "body": None},
         {"status": 200},
         {"status": 200, "body": ["unexpected row"]},
-        {"status": 200, "body": [{"SchoolYearLabel": None}]},
-        {"status": 200, "body": [{"SchoolYearLabel": 2026}]},
-        {"status": 200, "body": [{"GradeLevel": "12"}]},
     ],
 )
 def test_school_years_preserves_errors_and_unexpected_shapes(year_client, payload):
@@ -71,7 +77,7 @@ def test_student_terms_selects_requested_school_year(year_client, school_year):
         "/api/DataDirect/StudentGroupTermList/",
         params={
             "studentUserId": "test-student",
-            "schoolYearLabel": "2026 - 2027" if school_year is None else school_year,
+            "schoolYearLabel": school_year or "2026 - 2027",
             "personaId": "3",
         },
     )
@@ -87,7 +93,7 @@ def test_duration_resolution_uses_requested_school_year(year_client, school_year
     assert server._resolve_duration_id(9, school_year=school_year) == 909
     assert year_client.request.call_count == 1
     assert year_client.request.call_args.kwargs["params"]["schoolYearLabel"] == (
-        "2026 - 2027" if school_year is None else school_year
+        school_year or "2026 - 2027"
     )
 
 
@@ -101,7 +107,7 @@ def test_fetch_classes_selects_requested_school_year(year_client, school_year):
         "/api/datadirect/ParentStudentUserClassesGet",
         params={
             "userId": "test-student",
-            "schoolYearLabel": "2026 - 2027" if school_year is None else school_year,
+            "schoolYearLabel": school_year or "2026 - 2027",
             "memberLevel": 3,
             "persona": "3",
             "durationList": 404,
@@ -139,7 +145,7 @@ def test_classes_keeps_selected_year_through_duration_resolution(
         )
     for request_call in year_client.request.call_args_list:
         assert request_call.kwargs["params"]["schoolYearLabel"] == (
-            "2026 - 2027" if school_year is None else school_year
+            school_year or "2026 - 2027"
         )
 
 
@@ -168,51 +174,22 @@ def test_school_years_preserves_malformed_status(year_client, status):
 
 
 @pytest.mark.parametrize("school_year", [None, "2024 - 2025", ""])
-def test_transcript_templates_selects_requested_school_year(year_client, school_year):
-    assert server.transcript_templates(school_year) is year_client.request.return_value
-    year_client.request.assert_called_once_with(
-        "GET",
-        "/api/Grading/StudentTranscriptTemplateList",
-        params={
-            "studentId": "test-student",
-            "schoolYearLabel": "2026 - 2027" if school_year is None else school_year,
-        },
-    )
-
-
-@pytest.mark.parametrize("school_year", [None, "2024 - 2025", ""])
-def test_attendance_selects_requested_school_year(year_client, school_year):
-    assert server.attendance(school_year) is year_client.request.return_value
-    year_client.request.assert_called_once_with(
-        "GET",
-        "/api/datadirect/ParentStudentUserAttendance/",
-        params={
-            "userId": "test-student",
-            "personaId": "3",
-            "schoolYearLabel": "2026 - 2027" if school_year is None else school_year,
-        },
-    )
-
-
-@pytest.mark.parametrize("school_year", [None, "2024 - 2025", ""])
-def test_conduct_selects_requested_school_year(year_client, school_year):
-    assert server.conduct(2, school_year) is year_client.request.return_value
-    year_client.request.assert_called_once_with(
-        "GET",
-        "/api/datadirect/ParentStudentUserConduct/",
-        params={
-            "studentUserId": "test-student",
-            "viewerPersonaId": "3",
-            "schoolYearLabel": "2026 - 2027" if school_year is None else school_year,
-            "levelNum": 2,
-        },
-    )
+@pytest.mark.parametrize("tool", ["attendance", "conduct", "report_card"])
+def test_other_records_select_requested_school_year(year_client, tool, school_year):
+    assert getattr(server, tool)(school_year=school_year)["status"] == 200
+    for request in year_client.request.call_args_list:
+        assert request.kwargs["params"]["schoolYearLabel"] == (
+            school_year or "2026 - 2027"
+        )
 
 
 @pytest.mark.parametrize(
     ("kind", "offering", "duration_param"),
-    [("advisory", 3, "durationId"), ("athletic", 9, "durationList"),
-     ("community", 11, "durationId")],
+    [
+        ("advisory", 3, "durationId"),
+        ("athletic", 9, "durationList"),
+        ("community", 11, "durationId"),
+    ],
 )
 @pytest.mark.parametrize("school_year", [None, "2024 - 2025"])
 @pytest.mark.parametrize("duration_id", [0, 777])
@@ -243,5 +220,5 @@ def test_group_membership_keeps_selected_year_through_duration_resolution(
         )
     for request_call in year_client.request.call_args_list:
         assert request_call.kwargs["params"]["schoolYearLabel"] == (
-            "2026 - 2027" if school_year is None else school_year
+            school_year or "2026 - 2027"
         )

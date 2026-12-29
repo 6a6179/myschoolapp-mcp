@@ -18,7 +18,7 @@ from myschoolapp_mcp import server
 
 LIST_PATH = "/api/DataDirect/AssignmentCenterAssignments/"
 HYDRATE_PATH = "/api/gradebook/hydrategradebook"
-STUDENT = "7848335"
+STUDENT = "1234567"
 
 
 def _item(idx, section, mp, title, due, major=False, **extra):
@@ -51,7 +51,9 @@ def _hydrate(section, assignments, grades):
             "Roster": [
                 {
                     "StudentUserId": 999,
-                    "AssignmentGrades": [{"AssignmentIndexId": 1, "PointsEarned": 0.0}],
+                    "AssignmentGrades": [
+                        {"AssignmentId": 1, "AssignmentIndexId": 1, "PointsEarned": 0.0}
+                    ],
                 },
                 {"StudentUserId": int(STUDENT), "AssignmentGrades": grades},
             ],
@@ -82,15 +84,17 @@ def client(monkeypatch, today):
         ("100", "21758"): _hydrate(
             100,
             [
-                {"AssignmentIndexId": 1, "MaxPoints": 100.0},
-                {"AssignmentIndexId": 2, "MaxPoints": 10.0},
+                {"AssignmentId": 1, "AssignmentIndexId": 1, "MaxPoints": 100.0},
+                {"AssignmentId": 2, "AssignmentIndexId": 2, "MaxPoints": 10.0},
             ],
             [
                 {
+                    "AssignmentId": 1,
                     "AssignmentIndexId": 1,
                     "MaxPoints": 100.0,
                 },  # ungraded: no PointsEarned
                 {
+                    "AssignmentId": 2,
                     "AssignmentIndexId": 2,
                     "MaxPoints": 10.0,
                     "PointsEarned": 0.0,
@@ -111,7 +115,7 @@ def client(monkeypatch, today):
             return {
                 "status": 200,
                 "url": LIST_PATH,
-                "body": items if params["filter"] == 0 else [],
+                "body": items if params["filter"] == 1 else [],
             }
         if path == HYDRATE_PATH:
             return hydrate[(str(params["sectionId"]), str(params["markingPeriodId"]))]
@@ -137,9 +141,9 @@ def test_points_attached_from_gradebook(client):
     assert rows["Review Handout"]["max_points"] == 10.0
     assert rows["Review Handout"]["points_earned"] == 0.0  # real zero survives
 
-    # major_assignments is a separate compact copy; it must get points too.
-    major = {r["title"]: r for r in out["major_assignments"]}
-    assert major["Test Chapter 3"]["max_points"] == 100.0
+    # Not repeated in a second list: `major` is right there on the row.
+    assert "major_assignments" not in out
+    assert rows["Test Chapter 3"]["major"] is True
 
 
 def test_one_hydrate_call_per_section_marking_period(client):
@@ -175,15 +179,15 @@ def test_by_class_view_also_gets_points(client):
     assert rows["Test Chapter 3"]["max_points"] == 100.0
 
 
-def test_hydrate_transport_failure_is_a_note_not_a_crash(client, monkeypatch):
-    def boom(client_, path, params):
-        return {
-            "status": None,
-            "error": "Component transport failure: ReadTimeout",
-            "body": None,
-        }
+def test_hydrate_transport_failure_is_a_note_not_a_crash(client):
+    answer = client.request.side_effect
 
-    monkeypatch.setattr(server, "_request_assignment_component", boom)
+    def boom(method, path, **kwargs):
+        if path == HYDRATE_PATH:
+            raise RuntimeError("ReadTimeout")
+        return answer(method, path, **kwargs)
+
+    client.request.side_effect = boom
     out = server.assignments()
     assert out["note"] == "points unavailable for: Class 100, Class 200"
     assert out["counts"]["DueTomorrow"] == 4

@@ -560,10 +560,9 @@ def test_compact_fields_use_live_names_and_keep_local_dates():
             {
                 "event_id": "synthetic-event",
                 "user_id": "synthetic-user",
-                "start_date": "2/3/2026 3:00 PM",
+                "start_date": "Tue 2026-02-03 3:00 PM",
                 "title": "Synthetic gathering",
                 "group_names": ["Synthetic club"],
-                "all_day": False,
                 "total_days": 0,
                 "brief_description": "Synthetic & brief",
                 "long_description": "First\nSecond",
@@ -573,7 +572,6 @@ def test_compact_fields_use_live_names_and_keep_local_dates():
                 "room_name": "Synthetic room",
                 "opponent": "Synthetic opponent",
                 "home_away": "Away",
-                "cancelled": False,
                 "rescheduled": True,
                 "reschedule_note": "Synthetic note",
             }
@@ -601,7 +599,7 @@ def test_compact_dedupe_merges_unique_groups_in_source_order():
     assert result["body"][0]["group_names"] == ["Synthetic B", "Synthetic A"]
     assert result["body"][0]["title"] == "Synthetic gathering"
     assert result["body"][1]["user_id"] == "synthetic-other-user"
-    assert result["body"][2]["start_date"] == "2/4/2026 3:00 PM"
+    assert result["body"][2]["start_date"] == "Wed 2026-02-04 3:00 PM"
     assert rows == original
 
 
@@ -688,12 +686,29 @@ def test_required_event_fields_do_not_impose_unverified_scalar_types(changes):
 
     assert result["count"] == 1
     assert result["raw_count"] == 2
+    expected = {
+        "event_id": row["EventId"],
+        "user_id": row["UserId"],
+        "start_date": "Tue 2026-02-03 3:00 PM",
+        "title": row["Title"],
+    }
     assert result["body"] == [
-        {
-            "event_id": row["EventId"],
-            "user_id": row["UserId"],
-            "start_date": row["StartDate"],
-            "title": row["Title"],
-            "group_names": [],
-        }
+        {**{k: v for k, v in expected.items() if v is not None}, "group_names": []}
     ]
+
+
+def test_game_results_and_entities_are_readable():
+    row = event(
+        Title="Squash - Game",
+        Opponent="North &amp; South",
+        Results=[{"Result": "Win", "Score": "5", "ScoreVs": "3"}],
+    )
+    [game] = fetch_calendar_events(event_client([row]), START, END)["body"]
+    assert game["opponent"] == "North & South"
+    assert game["result"] == "Win 5-3"
+
+
+def test_all_day_events_have_no_made_up_time():
+    row = event(StartDate="2/3/2026 12:00 AM", AllDay=True)
+    [day] = fetch_calendar_events(event_client([row]), START, END)["body"]
+    assert (day["start_date"], day["all_day"]) == ("Tue 2026-02-03", True)

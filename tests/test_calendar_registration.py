@@ -12,10 +12,7 @@ def test_calendar_tool_forwards_explicit_request_without_changing_it():
     expected = {"status": 200, "body": []}
     with (
         patch.object(server, "_get_client", return_value=client),
-        patch(
-            "myschoolapp_mcp.calendar_tools.fetch_calendar_events",
-            return_value=expected,
-        ) as fetch,
+        patch.object(server, "fetch_calendar_events", return_value=expected) as fetch,
     ):
         result = server.calendar_events(
             "2026-09-01", "2026-09-07", ["synthetic_filter"], True, True

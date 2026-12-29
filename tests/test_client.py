@@ -84,14 +84,12 @@ def test_same_host_https_redirect_preserves_response_handling(
     def handler(request):
         sent.append(request)
         if request.url.path == "/start":
-            return httpx.Response(
-                302, headers={"Location": f"https://{HOST}/result"}
-            )
-        return httpx.Response(
-            status, headers={"Content-Type": content_type}, text=body
-        )
+            return httpx.Response(302, headers={"Location": f"https://{HOST}/result"})
+        return httpx.Response(status, headers={"Content-Type": content_type}, text=body)
 
     result = mock_transport_client(handler).request("GET", "/start")
+    if content_type == "text/html":  # It then asks whether the session is alive.
+        assert sent.pop().url.path == "/api/webapp/userstatus"
 
     assert result["status"] == status
     assert result["url"] == f"https://{HOST}/result"

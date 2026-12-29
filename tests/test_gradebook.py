@@ -59,7 +59,9 @@ def roster_response(student_id="123", current=85, year=90):
 )
 def test_hydration_failure_preserves_other_sections(grade_client, failure, full):
     grade_client.request.side_effect = [
-        class_response(11, 22), failure, roster_response()
+        class_response(11, 22),
+        failure,
+        roster_response(),
     ]
 
     result = server.gradebook(duration_id=7, full=full)
@@ -70,15 +72,13 @@ def test_hydration_failure_preserves_other_sections(grade_client, failure, full)
     failed, successful = result["body"]
     assert failed["section_id"] == 11
     assert failed["error"]
-    assert failed["hydrate_error"] == failure
-    assert failed["hydration_verified"] is False
+    assert failed["current_grade"] == 75  # From the class list.
     assert successful["section_id"] == 22
     assert successful["current_grade"] == 85
     assert successful["year_grade"] == 90
-    assert successful["hydration_verified"] is True
     assert "error" not in successful
     if full:
-        assert failed["hydrate"] == failure["body"]
+        assert "hydrate" not in failed
         assert successful["hydrate"] == roster_response()["body"]
 
 
@@ -105,10 +105,8 @@ def test_roster_requires_verified_student_identity(grade_client, body):
     assert result["partial"] is False
     row = result["body"][0]
     assert row["error"]
-    assert row["hydration_verified"] is False
-    assert row["hydrate_error"] == hydra
     assert row["current_grade"] == 75  # Only the class-list fallback is usable.
-    assert row["year_grade"] is None
+    assert "year_grade" not in row
 
 
 @pytest.mark.parametrize(
@@ -131,10 +129,8 @@ def test_transport_failure_keeps_successful_sections(grade_client, failure):
     assert result["partial"] is True
     failed, successful = result["body"]
     assert failed["error"]
-    assert failed["hydration_verified"] is False
     assert successful["current_grade"] == 85
     assert successful["year_grade"] == 90
-    assert successful["hydration_verified"] is True
     assert grade_client.request.call_count == 3
 
 
@@ -142,14 +138,15 @@ def test_unavailable_year_grade_zero_is_not_a_failing_grade(grade_client):
     # Live hydration uses SectionGradeYear=0 when no YTD grade is published.
     grade_client.request.side_effect = [class_response(11), roster_response(year=0)]
     result = server.gradebook(duration_id=7)
-    assert result["body"][0]["year_grade"] is None
-    assert result["body"][0]["year_grade_display"] is None
+    assert "year_grade" not in result["body"][0]
+    assert "year_grade_display" not in result["body"][0]
 
 
 @pytest.mark.parametrize("zero", [0, "0"])
 def test_hydrated_current_zero_grades_are_preserved(grade_client, zero):
     grade_client.request.side_effect = [
-        class_response(11), roster_response(current=zero)
+        class_response(11),
+        roster_response(current=zero),
     ]
 
     result = server.gradebook(duration_id=7)
@@ -167,7 +164,8 @@ def test_class_fallback_distinguishes_zero_placeholder(grade_client, display, ex
     classes = class_response(11)
     classes["body"][0].update(cumgrade=0, CumulativeDisplay=display)
     grade_client.request.side_effect = [
-        classes, {"status": 403, "body": {"message": "Forbidden"}}
+        classes,
+        {"status": 403, "body": {"message": "Forbidden"}},
     ]
 
     result = server.gradebook(duration_id=7)
@@ -180,9 +178,10 @@ def test_class_fallback_distinguishes_zero_placeholder(grade_client, display, ex
 @pytest.mark.parametrize("school_year", [None, "2024 - 2025", ""])
 @pytest.mark.parametrize("duration_id", [0, 7])
 def test_school_year_reaches_terms_and_classes(grade_client, school_year, duration_id):
-    terms = {"status": 200, "body": [
-        {"OfferingType": 1, "DurationId": 7, "CurrentInd": 1}
-    ]}
+    terms = {
+        "status": 200,
+        "body": [{"OfferingType": 1, "DurationId": 7, "CurrentInd": 1}],
+    }
     grade_client.request.side_effect = (
         [terms, class_response()] if not duration_id else [class_response()]
     )
@@ -194,7 +193,7 @@ def test_school_year_reaches_terms_and_classes(grade_client, school_year, durati
     assert grade_client.request.call_count == (2 if not duration_id else 1)
     for request in grade_client.request.call_args_list:
         assert request.kwargs["params"]["schoolYearLabel"] == (
-            "2026 - 2027" if school_year is None else school_year
+            school_year or "2026 - 2027"
         )
 
 

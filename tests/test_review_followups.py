@@ -4,20 +4,25 @@ sentinels, and the assignments forward window."""
 
 from __future__ import annotations
 
+import threading
 from unittest.mock import MagicMock
 
 import httpx
 import pytest
 
-from myschoolapp_mcp import calendar_tools, server
+from myschoolapp_mcp import calendar_tools, concurrency, server
+from myschoolapp_mcp import client as client_module
 from myschoolapp_mcp.client import MyschoolappClient, is_auth_expired
+from myschoolapp_mcp.errors import SessionError
 from myschoolapp_mcp.formatting import compact_assignment
+from myschoolapp_mcp.responses import try_get
 
 AUTH_403 = {
     "Error": "Request authorization failed.",
     "ErrorType": "INVALID_AUTHORIZATION",
     "ErrorId": 9,
 }
+STATUS_PATH = "/api/webapp/userstatus"
 
 
 # ---------------------------------------------------------------------------
@@ -74,8 +79,11 @@ def test_auto_refresh_retries_once_with_new_cookies(monkeypatch):
     seen: list[str] = []
 
     def handler(request):
-        seen.append(request.headers.get("cookie", ""))
-        if "t=new" in seen[-1]:
+        cookie = request.headers.get("cookie", "")
+        if request.url.path == STATUS_PATH:
+            return httpx.Response(200, json={"TokenValid": "t=new" in cookie})
+        seen.append(cookie)
+        if "t=new" in cookie:
             return httpx.Response(200, json={"ok": True})
         return httpx.Response(403, json=AUTH_403)
 
@@ -115,6 +123,75 @@ def test_auto_refresh_failure_is_reported_not_raised(monkeypatch):
     out = c.request("GET", "/api/x")
     assert out["auth_expired"] is True
     assert "login broke" in out["auto_refresh_error"]
+
+
+@pytest.mark.parametrize("html", [False, True])
+def test_a_refusal_with_a_live_session_is_not_an_expired_one(monkeypatch, html):
+    """The school answers both the same way; only the status endpoint knows."""
+
+    def handler(request):
+        if request.url.path == STATUS_PATH:
+            return httpx.Response(200, json={"TokenValid": True})
+        if html:
+            return httpx.Response(
+                200, text="<html>", headers={"content-type": "text/html"}
+            )
+        return httpx.Response(403, json=AUTH_403)
+
+    c = _client_with(handler, monkeypatch)
+    c.refresh_hook = MagicMock(return_value={"t": "new"})
+    out = c.request("GET", "/api/x")
+    assert out["error"] is True
+    assert "auth_expired" not in out
+    assert out["access_denied"] is not html
+    assert "session is fine" in out["hint"]
+    c.refresh_hook.assert_not_called()
+
+
+def test_requests_failing_together_log_in_once(monkeypatch):
+    waiting = threading.Barrier(4, timeout=5)
+
+    def handler(request):
+        fresh = "t=new" in request.headers["cookie"]
+        if request.url.path == STATUS_PATH:
+            return httpx.Response(200, json={"TokenValid": fresh})
+        if fresh:
+            return httpx.Response(200, json={"ok": True})
+        waiting.wait()  # All four are in flight with the dead cookie.
+        return httpx.Response(403, json=AUTH_403)
+
+    c = _client_with(handler, monkeypatch)
+    c.refresh_hook = MagicMock(return_value={"t": "new"})
+    monkeypatch.setattr(concurrency, "MAX_WORKERS", 4)
+    results = concurrency.parallel(*[lambda: c.request("GET", "/api/x")] * 4)
+    assert [r["body"] for r in results] == [{"ok": True}] * 4
+    assert c.refresh_hook.call_count == 1
+
+
+@pytest.mark.parametrize("glitch", [httpx.Response(503), httpx.ReadError("reset")])
+def test_reads_are_retried_once_but_writes_never(monkeypatch, glitch):
+    monkeypatch.setattr(client_module, "_RETRY_DELAY_S", 0)
+    sent = []
+
+    def handler(request):
+        sent.append(request.method)
+        if len(sent) == 1:
+            if isinstance(glitch, Exception):
+                raise glitch
+            return glitch
+        return httpx.Response(200, json=[])
+
+    c = _client_with(handler, monkeypatch)
+    assert c.request("GET", "/api/x")["status"] == 200
+    assert sent == ["GET", "GET"]
+
+    sent.clear()
+    if isinstance(glitch, Exception):
+        with pytest.raises(SessionError, match="ReadError"):
+            c.request("POST", "/api/x")
+    else:
+        assert c.request("POST", "/api/x")["status"] == 503
+    assert sent == ["POST"]
 
 
 def test_replace_cookies_keeps_host_scope_and_secure():
@@ -228,7 +305,7 @@ def test_calendar_compaction_nulls_sentinel():
         }
     ]
     out = calendar_tools._compact_events(rows)
-    assert out[0]["total_days"] is None
+    assert "total_days" not in out[0]
     assert out[0]["title"] == "Game"
 
 
@@ -291,3 +368,14 @@ def test_gradebook_partial_marks_status_synthetic(monkeypatch):
     assert out["status"] == 207
     assert out["status_source"] == "synthetic"
     assert out["partial"] is True
+
+
+def test_a_lost_part_is_named_by_its_real_cause(monkeypatch):
+    """...and without the message, which can hold a URL with the student's id."""
+
+    def handler(request):
+        raise httpx.ReadTimeout("timed out on /api/x?userId=123")
+
+    out = try_get(_client_with(handler, monkeypatch), "/api/x", {}, "Schedule")
+    assert out["error"] == "Schedule transport failure: ReadTimeout"
+    assert "123" not in str(out)

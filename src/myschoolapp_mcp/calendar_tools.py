@@ -6,7 +6,8 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from .errors import SessionError, UserError
-from .formatting import SENTINEL, mdy, strip_html
+from .formatting import clean_text, drop_empty, friendly_date, mdy, strip_html
+from .responses import succeeded
 
 if TYPE_CHECKING:
     from .client import MyschoolappClient
@@ -14,14 +15,10 @@ if TYPE_CHECKING:
 _EXCLUDED_PRESET_TYPES = {4, 10, 11, 12, 13, 14}
 _EVENT_FIELDS = {
     "EventId": "event_id",
-    "UserId": "user_id",
-    "StartDate": "start_date",
-    "Title": "title",
+    "UserId": "user_id",  # Whose event it is; a parent can have several children.
+    "EventType": "event_type",
     "AllDay": "all_day",
     "TotalDays": "total_days",
-    "BriefDescription": "brief_description",
-    "LongDescription": "long_description",
-    "EventType": "event_type",
     "Location": "location",
     "BuildingName": "building_name",
     "RoomName": "room_name",
@@ -31,6 +28,30 @@ _EVENT_FIELDS = {
     "Rescheduled": "rescheduled",
     "RescheduleNote": "reschedule_note",
 }
+
+
+def _compact_event(row: dict) -> dict:
+    out = {
+        "start_date": friendly_date(row["StartDate"], time=not row.get("AllDay")),
+        "title": row["Title"],
+        **{name: row.get(field) for field, name in _EVENT_FIELDS.items()},
+        "brief_description": strip_html(row.get("BriefDescription")),
+        "long_description": strip_html(row.get("LongDescription")),
+        "result": _game_result(row.get("Results")),
+    }
+    for name in ("title", "location", "opponent"):
+        if isinstance(out[name], str):
+            out[name] = clean_text(out[name])
+    return drop_empty(out)
+
+
+def _game_result(results: Any) -> str | None:
+    """'Win 5-3', once a game has been played and scored."""
+    first = results[0] if isinstance(results, list) and results else None
+    if not isinstance(first, dict) or not first.get("Result"):
+        return None
+    score = "-".join(str(s) for s in (first.get("Score"), first.get("ScoreVs")) if s)
+    return f"{first['Result']} {score}".strip()
 
 
 def _compact_events(rows: list) -> list[dict]:
@@ -49,25 +70,11 @@ def _compact_events(rows: list) -> list[dict]:
         except TypeError:
             raise UserError(message) from None
         if key not in events:
-            item = {
-                name: (None if row[field] == SENTINEL else row[field])
-                for field, name in _EVENT_FIELDS.items()
-                if field in row
-            }
-            for name in ("brief_description", "long_description"):
-                if name in item:
-                    item[name] = strip_html(item[name])
-            item["group_names"] = []
-            events[key] = item
+            events[key] = {**_compact_event(row), "group_names": []}
         group = row.get("GroupName")
         if group and group not in events[key]["group_names"]:
             events[key]["group_names"].append(group)
     return list(events.values())
-
-
-def _succeeded(response: dict) -> bool:
-    status = response.get("status")
-    return isinstance(status, int) and 200 <= status < 300 and not response.get("error")
 
 
 def _error(response: dict, message: str) -> dict:
@@ -75,6 +82,30 @@ def _error(response: dict, message: str) -> dict:
     result["error"] = response.get("error") or True
     result.setdefault("message", message)
     return result
+
+
+def _request_csrf(client: MyschoolappClient) -> dict:
+    try:
+        return client.request("GET", "/api/security/csrftoken")
+    except RuntimeError:
+        raise SessionError("CSRF token request failed.") from None
+
+
+def _csrf_value(response: dict) -> str | None:
+    token = response.get("body")
+    usable = (
+        succeeded(response)
+        and isinstance(token, str)
+        and token.strip()
+        and "\r" not in token
+        and "\n" not in token
+    )
+    return token if usable else None
+
+
+def csrf_token(client: MyschoolappClient) -> str | None:
+    """The token the site's POST endpoints want as RequestVerificationToken."""
+    return _csrf_value(_request_csrf(client))
 
 
 def _redact_token(value: Any, token: str) -> Any:
@@ -126,9 +157,7 @@ def _select_calendar_ids(definitions: list, requested: list[str] | None) -> list
     if requested is not None:
         for calendar_id in requested:
             if calendar_id not in supported:
-                raise UserError(
-                    f"Unknown or unsupported calendar ID: {calendar_id!r}."
-                )
+                raise UserError(f"Unknown or unsupported calendar ID: {calendar_id!r}.")
         selected = requested
     return list(dict.fromkeys(selected))
 
@@ -173,7 +202,7 @@ def fetch_calendar_events(
             "recentFilterSave": "false",
         },
     )
-    if not _succeeded(definitions):
+    if not succeeded(definitions):
         return _error(definitions, "Calendar definitions request failed.")
     if not _valid_definitions(definitions.get("body")):
         return _error(definitions, "Unexpected calendar definitions shape.")
@@ -186,18 +215,9 @@ def fetch_calendar_events(
             "raw_count": 0,
             "note": "No supported calendars selected; events were not requested.",
         }
-    try:
-        csrf = client.request("GET", "/api/security/csrftoken")
-    except RuntimeError:
-        raise SessionError("CSRF token request failed.") from None
-    token = csrf.get("body")
-    if (
-        not _succeeded(csrf)
-        or not isinstance(token, str)
-        or not token.strip()
-        or "\r" in token
-        or "\n" in token
-    ):
+    csrf = _request_csrf(client)
+    token = _csrf_value(csrf)
+    if token is None:
         return {
             "status": csrf.get("status")
             if isinstance(csrf.get("status"), int)
@@ -223,7 +243,7 @@ def fetch_calendar_events(
         # The transport's exception chain may contain request header values.
         raise SessionError(_redact_token(str(exc), token)) from None
     response = _redact_token(response, token)
-    if not _succeeded(response):
+    if not succeeded(response):
         return _error(response, "Calendar events request failed.")
     if not isinstance(response.get("body"), list):
         return _error(response, "Unexpected calendar events shape: expected a list.")

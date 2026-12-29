@@ -4,8 +4,8 @@ Useful for reverse-engineering new endpoints: pops a browser, you log in
 and click around the SPA, and every /api/ request + response (URLs, params,
 JSON bodies) is streamed to scripts/capture.jsonl as JSONL.
 
-It also writes the live cookie jar to the standard MSA cookie file every
-3 seconds, so even if you force-kill the process, your refreshed cookie is
+It also writes the school's session cookies to the standard MSA cookie file as
+they change, so even if you force-kill the process, your refreshed cookie is
 already on disk.
 
 Usage:
@@ -16,7 +16,6 @@ Usage:
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import sys
@@ -26,8 +25,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from myschoolapp_mcp.auth import _write_private  # noqa: E402
-from myschoolapp_mcp.client import default_cookie_path, load_env_file  # noqa: E402
+from myschoolapp_mcp.auth import _save_cookies, _write_private  # noqa: E402
+from myschoolapp_mcp.client import load_env_file  # noqa: E402
 
 
 def main() -> None:
@@ -38,8 +37,9 @@ def main() -> None:
 
     from playwright.sync_api import sync_playwright
 
+    origin = f"https://{subdomain}.myschoolapp.com"
     out_path = Path(__file__).parent / "capture.jsonl"
-    out_path.unlink(missing_ok=True)
+    _write_private(out_path, "")  # It will hold grades, names and more.
     out = out_path.open("w", encoding="utf-8", buffering=1)
 
     def on_response(resp):
@@ -74,7 +74,7 @@ def main() -> None:
         context.on("response", on_response)
 
         page = context.new_page()
-        page.goto(f"https://{subdomain}.myschoolapp.com/app?svcid=edu#login")
+        page.goto(f"{origin}/app?svcid=edu#login")
 
         print(
             f"\n>> Browser is open. Log in, then click around as needed.\n"
@@ -83,28 +83,17 @@ def main() -> None:
             flush=True,
         )
 
-        cookie_path = Path(
-            os.environ.get("MSA_COOKIES_FILE") or default_cookie_path()
-        )
-        cookie_path.parent.mkdir(parents=True, exist_ok=True)
-        with contextlib.suppress(OSError):
-            os.chmod(cookie_path.parent, 0o700)
-        last_saved_count = 0
+        saved: list[dict] = []
 
-        def _save_cookies():
-            nonlocal last_saved_count
+        def save_cookies():
+            nonlocal saved
             try:
-                cookies = context.cookies()
-                if not cookies:
-                    return
-                cookie_string = "; ".join(f"{c['name']}={c['value']}" for c in cookies)
-                _write_private(cookie_path, cookie_string)
-                if len(cookies) != last_saved_count:
-                    print(
-                        f"Saved {len(cookies)} cookies to {cookie_path}",
-                        flush=True,
-                    )
-                    last_saved_count = len(cookies)
+                # The school's cookies only: this browser also signs in to the
+                # identity provider, whose session must not end up in the file.
+                cookies = context.cookies([origin])
+                if cookies and cookies != saved:
+                    _save_cookies(cookies)
+                    saved = cookies
             except Exception as e:
                 print(f"Could not save cookies: {e}", flush=True)
 
@@ -116,10 +105,10 @@ def main() -> None:
                 page.wait_for_timeout(1000)
                 tick += 1
                 if tick % 3 == 0:
-                    _save_cookies()
+                    save_cookies()
         except KeyboardInterrupt:
             print("\nStopping. Saving cookies + capture...", flush=True)
-            _save_cookies()
+            save_cookies()
         finally:
             out.close()
             browser.close()

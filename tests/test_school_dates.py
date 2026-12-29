@@ -86,14 +86,9 @@ def test_school_year_inference_uses_school_local_july_boundary(
 def test_schedule_sends_explicit_school_date(school_clock, on_date):
     server.schedule(on_date=on_date)
     expected = "2/3/2025" if on_date else "6/30/2026"
-    assert school_clock.request.call_args.kwargs["params"]["scheduleDate"] == expected
-
-
-@pytest.mark.parametrize("on_date", [None, "", "2025-02-03"])
-def test_daily_announcement_sends_explicit_school_date(school_clock, on_date):
-    server.daily_announcement(on_date=on_date)
-    expected = "2/3/2025" if on_date else "6/30/2026"
-    assert school_clock.request.call_args.kwargs["params"]["mydayDate"] == expected
+    sent = [c.kwargs["params"] for c in school_clock.request.call_args_list]
+    assert [p["scheduleDate"] for p in sent if "scheduleDate" in p] == [expected]
+    assert [p["mydayDate"] for p in sent if "mydayDate" in p] == [expected]
 
 
 @pytest.mark.parametrize(
