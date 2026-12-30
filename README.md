@@ -1,361 +1,317 @@
 # myschoolapp-mcp
 
-An MCP (Model Context Protocol) server for Blackbaud K-12 schools at
-`*.myschoolapp.com`. It lets an AI assistant answer questions like "what's due
-this week", "what do I need on the midterm for an A-", or "open the study guide
-my teacher posted", using your own signed-in session and nothing your account
-can't already see.
+Ask your AI assistant about school. This is an
+[MCP server](https://modelcontextprotocol.io) that connects it to your school's
+`myschoolapp.com` site (Blackbaud), signed in as you.
 
-Works with [Hermes Agent](https://hermes-agent.nousresearch.com/docs/),
-[Codex](https://github.com/openai/codex),
-[OpenClaw](https://docs.openclaw.ai/),
-[Claude Code](https://claude.com/claude-code), and any other MCP client that
-supports stdio servers.
+> **You:** What do I need on the bio midterm to finish with a 90?
+>
+> **Assistant:** A 92. You have an 89.5 now, and the midterm is worth 20%.
 
-> **Unofficial.** Not affiliated with Blackbaud. Endpoints were
-> reverse-engineered from network traffic on one school's deployment, as a
-> student. Other schools may differ; if a tool doesn't fit yours, the
-> `api_request` escape hatch reaches any endpoint.
+You can also ask things like:
+
+- What's due this week? Am I missing anything?
+- Why is my history grade an 84?
+- Open the study guide my chem teacher posted and quiz me on it.
+- What classes do I have tomorrow?
+- How many times have I been late this semester?
+- Get me last year's report card.
+
+It works with Claude Code, Codex, Hermes Agent, OpenClaw and any other MCP
+client that can run a local server.
+
+This project is unofficial and has no connection to Blackbaud. It was built and
+tested with a student account at one school that signs in through Microsoft.
+Other schools may work differently, and parent accounts are untested.
+
+## Setup
+
+You need a `myschoolapp.com` account, Chrome, and
+[uv](https://docs.astral.sh/uv/getting-started/installation/), which installs
+the server and the right Python for it.
+
+### 1. Install the server
+
+```bash
+uv tool install git+https://github.com/6a6179/myschoolapp-mcp
+```
+
+To update it later, run `uv tool upgrade myschoolapp-mcp`.
+
+### 2. Add your settings
+
+Create a file at `~/.myschoolapp-mcp/.env` with your own values:
+
+```bash
+MSA_SUBDOMAIN=yourschool
+MSA_STUDENT_ID=1234567
+MSA_TIMEZONE=America/New_York
+SCHOOL_EMAIL=you@yourschool.org
+MSA_BROWSER=~/.myschoolapp-mcp/browser
+MSA_AUTO_REFRESH=true
+```
+
+- `MSA_SUBDOMAIN` is the first part of your school's address:
+  `yourschool.myschoolapp.com`.
+- `MSA_STUDENT_ID` is in the address bar when you open Profile from the account
+  menu: `#profile/1234567/contactcard`.
+- `MSA_TIMEZONE` is your school's
+  [time zone name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones).
+
+### 3. Sign in
+
+You sign in yourself, in a Chrome window that the server can copy the session
+from. It never needs your password, and two-factor sign-in works. Chrome only
+allows this in a separate profile, so open one:
+
+```bash
+# macOS
+open -na "Google Chrome" --args --remote-debugging-port=0 \
+  --user-data-dir="$HOME/.myschoolapp-mcp/browser"
+
+# Linux
+google-chrome --remote-debugging-port=0 \
+  --user-data-dir="$HOME/.myschoolapp-mcp/browser"
+```
+
+```powershell
+# Windows (PowerShell)
+Start-Process chrome '--remote-debugging-port=0', "--user-data-dir=`"$HOME\.myschoolapp-mcp\browser`""
+```
+
+Sign in to your school's site in that window, and say yes if it offers to keep
+you signed in. Then run this in another terminal:
+
+```bash
+myschoolapp-mcp-refresh
+```
+
+It prints `Saved ... cookies` when it worked. School sessions end within hours,
+but the server repeats this step by itself as long as that window is open.
+
+Can't do it this way? See [other ways to sign in](#other-ways-to-sign-in).
+
+### 4. Connect your assistant
+
+Run the command for the one you use. In PowerShell, put it all on one line
+without the `\` characters, and use `$HOME\.local\bin\myschoolapp-mcp.exe` as the
+server.
+
+**Claude Code**
+
+```bash
+claude mcp add myschoolapp --scope user \
+  -e MSA_ENV_FILE="$HOME/.myschoolapp-mcp/.env" \
+  -- "$HOME/.local/bin/myschoolapp-mcp"
+```
+
+**Codex**
+
+```bash
+codex mcp add myschoolapp \
+  --env MSA_ENV_FILE="$HOME/.myschoolapp-mcp/.env" \
+  -- "$HOME/.local/bin/myschoolapp-mcp"
+```
+
+**Hermes Agent**
+
+```bash
+hermes mcp add myschoolapp \
+  --env MSA_ENV_FILE="$HOME/.myschoolapp-mcp/.env" \
+  -- "$HOME/.local/bin/myschoolapp-mcp"
+```
+
+**OpenClaw**
+
+```bash
+openclaw mcp add myschoolapp \
+  --command "$HOME/.local/bin/myschoolapp-mcp" \
+  --env MSA_ENV_FILE="$HOME/.myschoolapp-mcp/.env"
+```
+
+**Anything else** that takes a JSON config (use full paths, not `~`):
+
+```json
+{
+  "mcpServers": {
+    "myschoolapp": {
+      "command": "/home/you/.local/bin/myschoolapp-mcp",
+      "env": { "MSA_ENV_FILE": "/home/you/.myschoolapp-mcp/.env" }
+    }
+  }
+}
+```
+
+Now start a new chat and ask "who am I on myschoolapp?" If it answers with your
+name and school year, you're done.
+
+## Privacy and safety
+
+**Your assistant's provider sees what the tools return.** That includes your
+grades, and other people's names and emails when you look up a class or a person.
+
+**It can't change anything on the site** unless you let it. The tools only read.
+`api_request` can reach any page on the site, but it can't submit anything
+unless you set `MSA_ALLOW_WRITES=true`.
+
+**Keep `~/.myschoolapp-mcp` private.** `cookie.txt` in there works like being
+signed in as you, and it's only ever sent to your school's own site. The
+`browser` folder holds your sign-in too. Other programs on your computer can
+control that Chrome window while it's open, so use it only for school.
+
+**You only see what you're meant to.** The site sometimes sends scores that a
+teacher hasn't published yet. The tools leave those out.
 
 ## Tools
+
+Your assistant picks these by itself, so this list is just to show what's there.
+Tools that take a class accept part of its name, like "calc".
 
 **Assignments**
 
 | Tool | What it does |
 |---|---|
-| `assignments` | What's due, missing and recently due, grouped by date, with points and descriptions |
-| `missing_assignments` | Everything flagged missing or overdue |
-| `assignments_in_range` | Search by text, or list any date range |
-| `assignment_detail` | One item in full: description, attachments, submission, score, comment, rubric |
+| `assignments` | What's due, missing and recently due, with points and descriptions |
+| `missing_assignments` | Everything marked missing or overdue |
+| `assignments_in_range` | Search assignments, or list them between two dates |
+| `assignment_detail` | One assignment in full, with attachments, score, comment and rubric |
 
 **Grades**
 
 | Tool | What it does |
 |---|---|
-| `gradebook` | Current grade in every class |
-| `grade_breakdown` | What a grade is made of, checked against the posted one |
-| `grade_projection` | "What do I need on the final?" and "what if I get an 85?" |
-| `recent_grades` | Scores and teacher comments on graded work |
-| `report_card` | List report cards, or save one as a PDF; the only source for past years |
+| `gradebook` | Your current grade in every class |
+| `grade_breakdown` | What a grade is made of: categories, weights, dropped scores |
+| `grade_projection` | What you need to reach a grade, or what a score would do to it |
+| `recent_grades` | Your latest scores, with teacher comments |
+| `report_card` | Lists report cards and saves them as PDFs, including past years |
 
-**Classes and files**
+**Classes**
 
 | Tool | What it does |
 |---|---|
-| `classes` | Classes with teacher, email, room and section id |
-| `class_page` | What a teacher posted: notes, syllabus, files, links, topics |
-| `topic` | The contents of a topic (a unit's folder of material), searchable |
-| `class_roster` | Teachers and classmates with email |
-| `download_file` | Save an attachment, syllabus or handout to this computer |
+| `classes` | Your classes, with teacher, room and grade |
+| `class_page` | What a teacher posted: notes, files, links and topics |
+| `topic` | Everything inside one topic |
+| `class_roster` | Who teaches and takes a class, with emails |
+| `download_file` | Saves an attachment or handout to your computer |
 
 **Schedule and school life**
 
 | Tool | What it does |
 |---|---|
-| `schedule` | A day, or up to 31 days, with special-day notes and announcements |
-| `attendance` | Totals per category, and each absence and tardy with its reason |
+| `schedule` | Your schedule for a day, or up to 31 days at once |
+| `attendance` | Absences and tardies, as totals or one by one |
 | `conduct` | Infractions and points |
-| `group_membership` | Advisory, teams, dorm, activities, communities |
-| `calendar_events` | School, group and athletic events, with game results |
-| `calendar_list` | The calendars and ids `calendar_events` can filter by |
+| `group_membership` | Your advisory, teams, dorm, activities and communities |
+| `calendar_events` | School events and games, with results |
+| `calendar_list` | The calendars you can filter events by |
 | `activity_feed` | News, new assignments and events, newest first |
-| `official_notes` | Notes teachers and staff sent about you |
-| `directory_search` | Find a teacher, staff member or student |
-| `directory_list` | The directories your account can search |
+| `official_notes` | Notes that teachers and staff sent about you |
+| `directory_search` | Finds teachers, staff and students |
+| `directory_list` | The directories you can search |
 
 **Account**
 
 | Tool | What it does |
 |---|---|
-| `whoami` | Who the session belongs to, and whether it still works |
-| `school_years` | Your school years, with grade level, advisor and dorm |
-| `student_terms` | Terms and their ids, for looking at a term other than the current one |
-| `config` | The resolved settings |
-| `cookie_refresh` | Sign in again |
-| `api_request` | Call any other endpoint on the school's site; read-only unless you allow writes |
+| `whoami` | Who you're signed in as |
+| `school_years` | Your past and current school years |
+| `student_terms` | The terms in a school year |
+| `config` | The settings in use |
+| `cookie_refresh` | Signs in again |
+| `api_request` | Reads anything on the site that the other tools don't cover |
 
-## Install
+### How grades are calculated
 
-Requires Python 3.10+ and an authenticated school account. The commands
-below use a virtual environment on Linux/macOS; on Windows, activate
-`.venv\Scripts\Activate.ps1` instead.
+`grade_breakdown` rebuilds your grade from every score and compares it with the
+one your school posted. `grade_projection` uses the same math. If the two grades
+don't match, it tells you and won't make a projection.
+
+## Settings
+
+These go in `~/.myschoolapp-mcp/.env`. Only the first two are required.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `MSA_SUBDOMAIN` | | Your school's part of the address |
+| `MSA_STUDENT_ID` | | Your user ID |
+| `MSA_TIMEZONE` | `UTC` | Your school's time zone, which decides what "today" is |
+| `MSA_SCHOOL_YEAR` | this year | For example `2026 - 2027`, with the spaces |
+| `MSA_PERSONA_ID` | `2` | `2` for a student, `3` for a parent |
+| `MSA_DOWNLOAD_DIR` | `~/.myschoolapp-mcp/downloads` | Where files are saved |
+| `MSA_BROWSER` | | The Chrome profile to copy the session from, or its debugging address |
+| `MSA_BROWSER_START` | | A command that opens that browser if it's closed. It has to return once the browser is ready |
+| `MSA_AUTO_REFRESH` | `false` | Signs in again by itself when the session ends |
+| `SCHOOL_EMAIL` | | Filled in on the sign-in page |
+| `SCHOOL_PASS` | | Only for signing in with a password |
+| `MSA_COOKIE` | | Only for using your own cookie |
+| `MSA_COOKIES_FILE` | `~/.myschoolapp-mcp/cookie.txt` | Where the session is kept |
+| `MSA_ALLOW_WRITES` | `false` | Lets `api_request` submit changes to the site |
+| `HEADLESS` | `True` | Set to `False` to watch a password sign-in |
+| `TIMEOUT` | `30000` | How long each password sign-in step can take, in milliseconds |
+
+`MSA_ENV_FILE` tells the server where this file is, so it goes in your
+assistant's config. Without it, the server would use a `.env` from the folder
+you're working in, if there is one.
+
+### Other ways to sign in
+
+**With a password.** This doesn't work with two-factor sign-in, and it only
+supports Microsoft accounts. Remove `MSA_BROWSER`, set `SCHOOL_EMAIL` and
+`SCHOOL_PASS`, and install the browser it uses:
+
+```bash
+uv tool install --with-executables-from playwright git+https://github.com/6a6179/myschoolapp-mcp
+playwright install chromium
+```
+
+Then run `myschoolapp-mcp-refresh`. Your password stays in `.env` as plain text,
+so on macOS and Linux run `chmod 600 ~/.myschoolapp-mcp/.env`.
+
+**With your own cookie.** Copy the `Cookie` header from any request to the
+school's site in your browser's developer tools, and set it as `MSA_COOKIE`.
+You'll have to replace it each time the session ends.
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| `auth_expired` | Your session ended. Run `myschoolapp-mcp-refresh`. |
+| `The browser is signed out` | Sign in again in the Chrome window from step 3. |
+| `The browser in MSA_BROWSER ... is not running` | Open it again with the command from step 3. |
+| `access_denied` | The school doesn't show that page to your account. Signing in again won't help. |
+| `Missing subdomain` | The server can't find your `.env`. Check the `MSA_ENV_FILE` path. |
+| "Today" is off by a day | Set `MSA_TIMEZONE`. |
+| No grades from past years | Schools close old gradebooks. Ask for the report card instead. |
+| No official notes | Your school may use a different `category_id` than the default, 22. |
+| New tools don't show up after an update | Restart your assistant. |
+
+If something else breaks,
+[open an issue](https://github.com/6a6179/myschoolapp-mcp/issues), but take out
+your name, ID, grades and cookies first.
+
+## Development
 
 ```bash
 git clone https://github.com/6a6179/myschoolapp-mcp.git
 cd myschoolapp-mcp
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e .
+pip install -e '.[dev]'
+pytest -q
+ruff check src tests scripts
 ```
 
-Only automatic cookie refresh needs a Playwright browser installation:
+The tests use made-up data and never touch your account.
 
-```bash
-python -m playwright install chromium
-```
+`scripts/probe_api.py` opens a browser and records the requests the site makes
+while you click around, which is how to find a new endpoint. It needs
+`playwright install chromium`. The recording has your personal data in it, so
+it's ignored by Git.
 
-If you import an existing browser cookie instead, skip that step. Browser
-system dependencies may also be needed on minimal Linux installations.
-
-## Configure
-
-Copy the template and fill it in:
-
-```bash
-cp .env.example .env
-chmod 600 .env  # Linux/macOS
-```
-
-Edit `.env` locally. Do not paste passwords or session cookies into chat or
-commit them to Git. You need:
-
-- `MSA_SUBDOMAIN`: the bit before `.myschoolapp.com`.
-- `MSA_STUDENT_ID`: your numeric user id. Log in to the site and find it in
-  DevTools > Network on any `/api/user/profiletabs?showuserid=<this-number>`
-  request.
-- A way to sign in; see below.
-
-Optional:
-
-- `MSA_TIMEZONE`: your **school's** IANA timezone, such as `America/New_York`.
-  It decides what "today" is. Default `UTC`.
-- `MSA_SCHOOL_YEAR`: such as `2026 - 2027`. Default: from today's date.
-- `MSA_PERSONA_ID`: 2 = student (default), 3 = parent.
-- `MSA_DOWNLOAD_DIR`: where files are saved. Default
-  `~/.myschoolapp-mcp/downloads`.
-
-### Signing in
-
-**Reuse a signed-in browser (best: no stored password, 2FA works).** Set
-`MSA_BROWSER` to a Chromium that you signed in to the school with: either its
-user-data-dir (start it with `--remote-debugging-port=0`) or a CDP URL like
-`http://127.0.0.1:9222`. A refresh opens a tab there, lets the identity provider
-sign in silently, copies the school's cookies and closes the tab. Choose "Stay
-signed in" when you sign in, or the next refresh after a browser restart will
-need you again. Set `SCHOOL_EMAIL` too, for the page that asks for it.
-`MSA_BROWSER_START` is an optional command that starts the browser when it is
-not running. Anyone who can reach that debugging port controls the browser, so
-keep it on loopback.
-
-**Stored password.** Set `SCHOOL_EMAIL` and `SCHOOL_PASS`. Playwright then
-signs in through Microsoft. This does not work with 2FA.
-
-Either way, `myschoolapp-mcp-refresh` (or the `cookie_refresh` tool) writes
-`~/.myschoolapp-mcp/cookie.txt`.
-
-**Your own cookie.** Set `MSA_COOKIE` to a raw header string, or
-`MSA_COOKIES_FILE` to a file (JSON, Netscape `cookies.txt` or raw header).
-These win over `cookie.txt` when the server starts, so remove a stale one.
-
-**Signing in again by itself.** Sessions can end within hours. With
-`MSA_AUTO_REFRESH=true` and one of the first two methods, the server signs in
-once when a request finds the session dead, then repeats the request. It is off
-by default, because it means a tool call can start a login. It waits 60 s
-between attempts.
-
-`cookie.txt` is a full session credential, and `.env` may hold your password.
-The refresh writes `cookie.txt` with `0600` permissions; keep both private.
-
-## Register with an MCP client
-
-Use absolute paths to the installed executable and `.env`. A desktop app
-or gateway does not necessarily inherit your activated virtual environment
-or start in the repository directory. Replace `/absolute/path/to` below
-with your actual installation path.
-
-### Hermes Agent
-
-After configuring authentication:
-
-```bash
-hermes mcp add myschoolapp \
-  --command /absolute/path/to/myschoolapp-mcp/.venv/bin/myschoolapp-mcp \
-  --env MSA_ENV_FILE=/absolute/path/to/myschoolapp-mcp/.env
-hermes mcp test myschoolapp
-```
-
-The add command prompts for which tools to enable. A successful test
-confirms the connection and tool discovery; call `whoami` to check the
-school session and `config` to check the resolved year/timezone.
-
-For an already-running Hermes session, send `/reload-mcp` after adding
-the server or updating its source/configuration. This reconnects MCP
-servers without restarting the gateway. A separate CLI test does not
-refresh the running chat's connection.
-
-### Claude Code
-
-Add to `~/.claude.json`:
-
-```json
-{
-  "mcpServers": {
-    "myschoolapp": {
-      "command": "/absolute/path/to/myschoolapp-mcp/.venv/bin/myschoolapp-mcp",
-      "env": {
-        "MSA_ENV_FILE": "/absolute/path/to/myschoolapp-mcp/.env"
-      }
-    }
-  }
-}
-```
-
-### Codex
-
-With [Codex CLI](https://github.com/openai/codex) installed and the school's
-authentication configured in `.env`, register the stdio server:
-
-```bash
-codex mcp add myschoolapp \
-  --env MSA_ENV_FILE=/absolute/path/to/myschoolapp-mcp/.env \
-  -- /absolute/path/to/myschoolapp-mcp/.venv/bin/myschoolapp-mcp
-codex mcp list
-```
-
-Alternatively, add the equivalent configuration to `~/.codex/config.toml`:
-
-```toml
-[mcp_servers.myschoolapp]
-command = "/absolute/path/to/myschoolapp-mcp/.venv/bin/myschoolapp-mcp"
-
-[mcp_servers.myschoolapp.env]
-MSA_ENV_FILE = "/absolute/path/to/myschoolapp-mcp/.env"
-```
-
-Start a new Codex session and use `/mcp` to inspect the active connection,
-then ask it to call `whoami` to verify school access. `codex mcp list`
-shows saved configuration, not a successful school login. The Codex IDE
-extension shares this configuration; restart the extension after editing
-it. See the [Codex MCP documentation](https://developers.openai.com/codex/mcp/)
-for more client options.
-
-### OpenClaw
-
-On an OpenClaw version with native MCP client support, register the server
-after configuring the school's authentication in `.env`:
-
-```bash
-openclaw mcp add myschoolapp \
-  --command /absolute/path/to/myschoolapp-mcp/.venv/bin/myschoolapp-mcp \
-  --env MSA_ENV_FILE=/absolute/path/to/myschoolapp-mcp/.env
-openclaw mcp doctor myschoolapp --probe
-```
-
-Alternatively, merge this into `~/.openclaw/openclaw.json`, preserving your
-other settings and servers:
-
-```json
-{
-  "mcp": {
-    "servers": {
-      "myschoolapp": {
-        "command": "/absolute/path/to/myschoolapp-mcp/.venv/bin/myschoolapp-mcp",
-        "env": {
-          "MSA_ENV_FILE": "/absolute/path/to/myschoolapp-mcp/.env"
-        }
-      }
-    }
-  }
-}
-```
-
-The probe checks server startup and MCP capabilities, not school login;
-ask the agent to call `whoami` to verify authenticated access. Restart the
-running OpenClaw gateway/agent after configuration changes as needed:
-`openclaw mcp reload` only clears caches in its own CLI process, not another
-running gateway. The `coding` and `messaging` tool profiles expose MCP
-tools; `minimal` or an explicit `bundle-mcp` deny rule can hide them.
-
-These instructions use OpenClaw's native `mcp.servers` registry, not
-mcporter's separate configuration. They follow the
-[official MCP documentation](https://docs.openclaw.ai/cli/mcp);
-OpenClaw-specific end-to-end testing is not part of the verification
-snapshot below.
-
-### Environment-file lookup
-
-The server looks for `.env` in this order: `$MSA_ENV_FILE`, current
-working directory, `~/.myschoolapp-mcp/.env`, then walking up from the
-installed package to the project root. If your client launches it from
-an unrelated working directory, set `MSA_ENV_FILE` explicitly as above
-or copy your `.env` to `~/.myschoolapp-mcp/.env`. On Windows, point the
-client to `.venv/Scripts/myschoolapp-mcp.exe` and use your absolute paths.
-
-## Good to know
-
-- **Grades.** `grade_breakdown` rebuilds each grade from its parts (weighted
-  categories or total points, per-item multipliers, dropped scores, extra
-  credit) and says whether that matches the posted grade. `grade_projection`
-  refuses to answer when it doesn't, rather than guess.
-- **Past years.** Schools close the gradebook when a year ends, so past grades
-  come from `report_card`. For lists, pass a `school_year` label from
-  `school_years`, plus a `duration_id` from `student_terms`.
-- **Unpublished scores.** The site's API can include scores and comments a
-  teacher has not published. These tools leave them out.
-- **Errors.** `auth_expired` means the session is dead: run `cookie_refresh`.
-  `access_denied` means it is fine but the school doesn't allow this, so
-  retrying won't help. When one part of an answer fails, the rest is still
-  returned, with a `note`. A `status` of 207 or 502 marked
-  `status_source: synthetic` sums up several requests.
-- **Raw data.** The assignment, class, schedule, calendar and gradebook tools take
-  `full=True` for the site's own response.
-- **Security.** Requests, including every redirect, are pinned to your school's
-  HTTPS host. Downloads may follow a redirect to a file host, without the
-  cookie. `api_request` accepts only GET, HEAD and OPTIONS unless the server is
-  started with `MSA_ALLOW_WRITES=true`. The other tools change nothing on the
-  site; saving a report card asks it to render a PDF, as clicking it would.
-- **School-specific ids.** `official_notes` uses category 22, which may differ
-  at your school.
-- **Login breaks.** The Microsoft sign-in page changes now and then. Set
-  `HEADLESS=False` and watch what happens.
-
-## Changes in 0.4
-
-Fixed:
-
-- `assignments` left out work that was assigned before its three-week window,
-  so long-running projects and exams could be missing from "what's due".
-- `grade_breakdown` was wrong for total-points classes and for assignments with
-  a multiplier.
-- A page the school doesn't let you see was reported as an expired session, and
-  set off a login.
-- `assignment_detail` never returned the score, and rubric results had no names.
-- `activity_feed` returned its first page again instead of the next one.
-
-Removed, and what to use instead:
-
-| Removed | Use |
-|---|---|
-| `daily_announcement` | `schedule` |
-| `report_card_templates`, `transcript_templates` | `report_card` |
-| `grade_levels` | `school_years` |
-| `assignment_status_labels` | `status` is now a word |
-| `official_note_types`, `assignment_options`, `calendar_actions`, `directory_info`, `directory_facets` | `api_request` |
-
-Results are smaller and dates now look like `Tue 2027-01-05 1:10 PM`. Fields
-that are empty or false are left out. In `grade_breakdown`, `weight_raw` and
-`weight_pct` became `weight` and `counts_now_pct`.
-
-## Development
-
-With the virtual environment activated:
-
-```bash
-python -m pip install -e '.[dev]'
-python -m ruff check src tests scripts
-python -m pytest -q
-```
-
-The tests use made-up data and never touch your session or settings.
-`scripts/probe_api.py` opens a browser and writes every `/api/` request the site
-makes to `scripts/capture.jsonl`, which is how these endpoints were found. That
-file holds your personal data; it is ignored by Git.
-
-## Credits
-
-Cookie refresh approach adapted from
-[6a6179/myschoolapp-shit](https://github.com/6a6179/myschoolapp-shit).
+Changes between versions are in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE)
